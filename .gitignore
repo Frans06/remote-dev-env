@@ -1,0 +1,6 @@
+node_modules/
+bin/
+*.log
+.DS_Store
+# Stack config files hold your settings; they are safe to commit unless you
+# put secrets in them without `pulumi config set --secret`.

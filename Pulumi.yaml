@@ -1,0 +1,6 @@
+name: devbox
+description: Remote development server on AWS (EC2 + SSM) for VS Code Remote-SSH, Docker, Node and Rust.
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm

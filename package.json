@@ -1,0 +1,33 @@
+{
+  "name": "remote-dev-env",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pulumi (TypeScript) project for a remote AWS dev box used with VS Code Remote-SSH over SSM.",
+  "main": "index.ts",
+  "scripts": {
+    "preview": "pulumi preview",
+    "up": "pulumi up",
+    "destroy": "pulumi destroy",
+    "typecheck": "tsc --noEmit",
+    "devbox": "bash scripts/devbox.sh",
+    "check": "bash scripts/devbox.sh check",
+    "ssh-config": "bash scripts/devbox.sh ssh-config",
+    "wait": "bash scripts/devbox.sh wait",
+    "status": "bash scripts/devbox.sh status",
+    "start": "bash scripts/devbox.sh start",
+    "stop": "bash scripts/devbox.sh stop",
+    "doctor": "bash scripts/devbox.sh doctor",
+    "code": "bash scripts/devbox.sh code"
+  },
+  "dependencies": {
+    "@pulumi/aws": "^7.0.0",
+    "@pulumi/pulumi": "^3.200.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
