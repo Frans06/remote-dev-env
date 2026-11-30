@@ -3,13 +3,27 @@
 # directly: bash scripts/devbox.sh <command>
 #
 # Uses the currently selected Pulumi stack; set DEVBOX_STACK=<name> to override.
-# Honors AWS_PROFILE for all AWS calls. Compatible with macOS's bash 3.2.
+# Honors AWS_PROFILE for all AWS calls. Works on macOS (bash 3.2), Linux, and
+# Windows via Git Bash (it then uses the Windows OpenSSH client, like VS Code).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export AWS_PAGER=""
 export PATH="$PATH:/usr/local/sessionmanagerplugin/bin"
+
+IS_WINDOWS=0
+SSH=ssh
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    IS_WINDOWS=1
+    # Don't let Git Bash rewrite remote paths like /var/log/... into C:/Program Files/Git/...
+    export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"
+    # Use the same ssh.exe as VS Code so both read the same config the same way.
+    win_ssh="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/OpenSSH/ssh.exe"
+    [ -x "$win_ssh" ] && SSH="$win_ssh"
+    ;;
+esac
 
 STACK_FLAG=""
 [ -n "${DEVBOX_STACK:-}" ] && STACK_FLAG="--stack $DEVBOX_STACK"
@@ -44,7 +58,9 @@ private_key_path() {
 
 cmd_check() {
   local ok=1
-  for tool in pulumi aws session-manager-plugin node ssh; do
+  local tools="pulumi aws session-manager-plugin node ssh"
+  [ "$IS_WINDOWS" -eq 1 ] && tools="$tools powershell.exe"
+  for tool in $tools; do
     if command -v "$tool" >/dev/null 2>&1; then
       say "found $tool"
     else
@@ -55,6 +71,13 @@ cmd_check() {
   if [ -f "$key" ] && [ -f "$key.pub" ]; then say "found SSH key $key"; else
     printf '\033[1;31m[devbox]\033[0m missing SSH key %s (ssh-keygen -t ed25519 -f %s)\n' "$key" "$key"; ok=0
   fi
+  if [ "$IS_WINDOWS" -eq 1 ]; then
+    if [ "$SSH" = "ssh" ]; then
+      printf '\033[1;31m[devbox]\033[0m Windows OpenSSH client not found (Settings > System > Optional features > OpenSSH Client)\n'; ok=0
+    else
+      say "found Windows OpenSSH ($SSH)"
+    fi
+  fi
   if aws sts get-caller-identity --query Arn --output text >/dev/null 2>&1; then
     say "AWS credentials OK (${AWS_PROFILE:-default profile})"
   else
@@ -63,10 +86,29 @@ cmd_check() {
   if [ "$ok" -eq 1 ]; then say "All prerequisites look good."; else die "Fix the items above, then re-run 'npm run check'."; fi
 }
 
+# Path for ssh config: "~/..." when under $HOME (works for every ssh client,
+# including Windows OpenSSH), otherwise a native path.
+ssh_config_path() {
+  local p="${1/#\~/$HOME}"
+  # shellcheck disable=SC2088  # a literal ~ is intended in ssh config
+  case "$p" in
+    "$HOME"/*) echo "~/${p#"$HOME"/}" ;;
+    *) if [ "$IS_WINDOWS" -eq 1 ]; then cygpath -m "$p"; else echo "$p"; fi ;;
+  esac
+}
+
+proxy_command() {
+  if [ "$IS_WINDOWS" -eq 1 ]; then
+    echo "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -m "$ROOT/scripts/ssm-proxy.ps1")\" %h %p $REGION ${AWS_PROFILE:-}"
+  else
+    echo "bash \"$ROOT/scripts/ssm-proxy.sh\" %h %p $REGION ${AWS_PROFILE:-}"
+  fi
+}
+
 cmd_ssh_config() {
   load_outputs
   local key dir conf include_line cfg
-  key="$(private_key_path)"
+  key="$(ssh_config_path "$(private_key_path)")"
   dir="$HOME/.ssh/devbox.d"
   conf="$dir/$ALIAS.conf"
   cfg="$HOME/.ssh/config"
@@ -80,7 +122,7 @@ Host $ALIAS
   User $SSH_USER
   IdentityFile $key
   IdentitiesOnly yes
-  ProxyCommand bash "$ROOT/scripts/ssm-proxy.sh" %h %p $REGION ${AWS_PROFILE:-}
+  ProxyCommand $(proxy_command)
   StrictHostKeyChecking accept-new
   ServerAliveInterval 30
   ServerAliveCountMax 6
@@ -147,13 +189,13 @@ cmd_wait() {
   local i
   for i in $(seq 1 90); do
     local r
-    r="$(ssh -o BatchMode=yes "$ALIAS" \
+    r="$("$SSH" -o BatchMode=yes "$ALIAS" \
           'if [ -f /var/lib/devbox/bootstrap-done ]; then echo done;
            elif [ -f /var/lib/devbox/bootstrap-failed ]; then echo failed;
            else echo running; fi' 2>/dev/null || echo unreachable)"
     case "$r" in
-      done)   say "Bootstrap complete."; ssh "$ALIAS" devbox-doctor || true; return 0 ;;
-      failed) ssh "$ALIAS" 'tail -n 40 /var/log/devbox-bootstrap.log' || true
+      done)   say "Bootstrap complete."; "$SSH" "$ALIAS" devbox-doctor || true; return 0 ;;
+      failed) "$SSH" "$ALIAS" 'tail -n 40 /var/log/devbox-bootstrap.log' || true
               die "Bootstrap failed. Full log: npm run devbox -- logs" ;;
       *)      [ $((i % 4)) -eq 1 ] && say "...$r"; sleep 15 ;;
     esac
@@ -161,13 +203,13 @@ cmd_wait() {
   die "Timed out. Check progress with: npm run devbox -- logs"
 }
 
-cmd_logs()   { load_outputs; ssh "$ALIAS" 'tail -n 100 -f /var/log/devbox-bootstrap.log'; }
-cmd_doctor() { load_outputs; ssh "$ALIAS" devbox-doctor; }
-cmd_ssh()    { load_outputs; ssh "$ALIAS" "$@"; }
+cmd_logs()   { load_outputs; "$SSH" "$ALIAS" 'tail -n 100 -f /var/log/devbox-bootstrap.log'; }
+cmd_doctor() { load_outputs; "$SSH" "$ALIAS" devbox-doctor; }
+cmd_ssh()    { load_outputs; "$SSH" "$ALIAS" "$@"; }
 
 cmd_code() {
   load_outputs
-  command -v code >/dev/null || die "'code' CLI not found. In VS Code: Cmd+Shift+P -> 'Shell Command: Install code command in PATH'."
+  command -v code >/dev/null || die "'code' CLI not found. macOS: in VS Code run 'Shell Command: Install code command in PATH'. Windows/Linux: reinstall VS Code with 'Add to PATH'."
   local dir="${1:-/home/$SSH_USER/code}"
   code --remote "ssh-remote+$ALIAS" "$dir"
 }

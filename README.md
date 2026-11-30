@@ -16,21 +16,80 @@ The server comes ready to work with:
 | Tuning | Higher inotify limits for VS Code and file watchers, Docker log rotation |
 
 ```
- Your Mac ── VS Code / ssh ──► ssm-proxy.sh ──► AWS SSM ──► EC2 (private SG, no inbound)
+ Your PC ── VS Code  / ssh ──► ssm-proxy.sh ──► AWS SSM ──► EC2 (private SG, no inbound)
                                    │                          └─ Docker, Node, Rust ...
                                    └─ starts the instance if it is stopped
 ```
 
-## 1. Prerequisites (one time, on your Mac)
+## 1. Prerequisites (one time, on your computer)
+
+You need the Pulumi CLI, AWS CLI v2, the AWS **Session Manager plugin**, Node.js 20+, an SSH client and key, and VS Code. Follow the steps for your OS.
+
+### macOS
 
 ```bash
 brew install pulumi/tap/pulumi awscli node
 brew install --cask session-manager-plugin
-# An SSH key (skip if you already have ~/.ssh/id_ed25519)
-ssh-keygen -t ed25519 -C "devbox"
+ssh-keygen -t ed25519 -C "devbox"     # skip if you already have ~/.ssh/id_ed25519
 ```
 
-In VS Code, install the **Remote - SSH** extension (`ms-vscode-remote.remote-ssh`). Then add this to your **user** `settings.json`. Starting a stopped box takes about a minute, which is longer than the default timeout.
+### Linux (Ubuntu/Debian, Fedora/RHEL)
+
+```bash
+# Pulumi
+curl -fsSL https://get.pulumi.com | sh            # then open a new shell
+
+# AWS CLI v2 (use aarch64 instead of x86_64 on ARM machines)
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+unzip -q awscliv2.zip && sudo ./aws/install && rm -rf aws awscliv2.zip
+
+# Session Manager plugin, Ubuntu/Debian (use ubuntu_arm64 on ARM)
+curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o smp.deb
+sudo dpkg -i smp.deb && rm smp.deb
+# Session Manager plugin, Fedora/RHEL/Amazon Linux (use linux_arm64 on ARM)
+# sudo dnf install -y https://s3.amazonaws.com/session-manager-downloads/plugin/latest/linux_64bit/session-manager-plugin.rpm
+
+# Node.js 20+ (any method works; nvm shown here)
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+source ~/.bashrc && nvm install --lts
+
+ssh-keygen -t ed25519 -C "devbox"     # skip if you already have ~/.ssh/id_ed25519
+```
+
+Install VS Code from <https://code.visualstudio.com> (the `.deb` or `.rpm` package also adds the `code` command).
+
+### Windows 10/11
+
+The helper scripts are bash scripts, so on Windows they run in **Git Bash**, which comes with Git for Windows. SSH itself (including VS Code) uses the built-in **Windows OpenSSH** client and a PowerShell proxy script (`scripts/ssm-proxy.ps1`), so no WSL is needed.
+
+In **PowerShell**:
+
+```powershell
+winget install --exact --id Git.Git
+winget install --exact --id Pulumi.Pulumi
+winget install --exact --id Amazon.AWSCLI
+winget install --exact --id Amazon.SessionManagerPlugin
+winget install --exact --id OpenJS.NodeJS.LTS
+winget install --exact --id Microsoft.VisualStudioCode
+
+# The OpenSSH client is built in. If `ssh -V` fails, add it under
+# Settings > System > Optional features > OpenSSH Client.
+ssh-keygen -t ed25519 -C "devbox"     # skip if you already have C:\Users\<you>\.ssh\id_ed25519
+```
+
+If winget can't find the Session Manager plugin, use the installer from the [AWS docs](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-windows.html). Close and reopen your terminals afterwards so the new PATH entries load.
+
+From here on, **run the `npm run ...` commands from Git Bash**. If you prefer PowerShell or Windows Terminal, first point npm at Git Bash once:
+
+```powershell
+npm config set script-shell "C:\Program Files\Git\bin\bash.exe"
+```
+
+> On Windows, the `pulumi`, `aws`, `npm` and `ssh devbox` commands also work in PowerShell. Only the `npm run` helper scripts need bash. For an interactive terminal on the box, run `ssh devbox` from PowerShell or Windows Terminal rather than Git Bash.
+
+### VS Code (all platforms)
+
+Install the **Remote - SSH** extension (`ms-vscode-remote.remote-ssh`). Then add this to your **user** `settings.json`. Starting a stopped box takes about a minute, which is longer than the default timeout.
 
 ```jsonc
 "remote.SSH.connectTimeout": 180,
@@ -40,6 +99,8 @@ In VS Code, install the **Remote - SSH** extension (`ms-vscode-remote.remote-ssh
 Your AWS identity needs permission to create EC2, VPC, IAM and CloudWatch resources, and to use `ssm:StartSession` with the `AWS-StartSSHSession` document.
 
 ## 2. Create the dev box
+
+These commands are the same on macOS, Linux and Windows (Git Bash). In PowerShell, set the profile with `$env:AWS_PROFILE = "<your-profile>"` instead of `export`.
 
 ```bash
 cd remote-dev-env
@@ -65,9 +126,11 @@ ssh devbox           # plain terminal
 npm run code         # opens VS Code on the box in ~/code
 ```
 
-You can also open VS Code and run **Cmd+Shift+P → Remote-SSH: Connect to Host… → devbox**.
+You can also open VS Code and run **Cmd+Shift+P** (or **Ctrl+Shift+P** on Windows/Linux) **→ Remote-SSH: Connect to Host… → devbox**.
 
-> Run `npm run ssh-config` with the same `AWS_PROFILE` you will use day to day. The profile is saved into the SSH entry, so VS Code works even when it was launched from the Dock.
+> Run `npm run ssh-config` with the same `AWS_PROFILE` you will use day to day. The profile is saved into the SSH entry, so VS Code works even when it was launched from the Dock or Start menu.
+>
+> The generated entry is OS-specific: on Windows its proxy is `powershell.exe … ssm-proxy.ps1`, and on macOS/Linux it is `bash … ssm-proxy.sh`. If you move the repo folder, run `npm run ssh-config` again.
 
 ## Daily use
 
@@ -138,7 +201,10 @@ pulumi stack rm dev
 - **`TargetNotConnected` or a hang when connecting:** the box is still starting. Wait a minute and retry, or run `npm run start` first.
 - **VS Code times out:** check `remote.SSH.connectTimeout` (see Prerequisites). Run `ssh -v devbox` in a terminal to see the proxy messages.
 - **`permission denied` on the Docker socket:** your session started before the bootstrap added you to the `docker` group. In VS Code, run **Remote-SSH: Kill VS Code Server on Host**, then reconnect.
-- **`session-manager-plugin` not found:** install it with `brew install --cask session-manager-plugin`.
+- **`session-manager-plugin` not found:** install it (see Prerequisites for your OS), then open a new terminal. On Linux, it lives in `/usr/local/sessionmanagerplugin/bin`.
+- **Windows: `ssm-proxy.ps1 cannot be loaded`:** the generated entry already passes `-ExecutionPolicy Bypass`. If your company enforces a stricter execution policy through Group Policy, ask IT, or run Git Bash's `ssh` with a manual `ProxyCommand bash ".../ssm-proxy.sh" ...` entry instead.
+- **Windows: `bad permissions` on the SSH config or key:** the files must belong only to you. In PowerShell, run `icacls $env:USERPROFILE\.ssh\config /inheritance:r /grant:r "$($env:USERNAME):F"`, and do the same for your key file.
+- **Windows: `\r: command not found` on the box or in Git Bash:** a script was checked out with CRLF line endings. The repo's `.gitattributes` prevents this. If you copied the files by another route, run `git add --renormalize .` or re-clone.
 - **Bootstrap failed:** run `npm run devbox -- logs` or `ssh devbox 'sudo tail -100 /var/log/devbox-bootstrap.log'`. Fix the cause, then run `ssh devbox sudo devbox-bootstrap`.
 - **Docker image has no ARM build:** use `docker run --platform linux/amd64 ...`. It is emulated with QEMU, so it is slower. Or switch to an x86 type such as `t3.large`, which requires a fresh box.
 
@@ -148,5 +214,6 @@ pulumi stack rm dev
 index.ts                  Pulumi program (VPC, SG, IAM, key pair, EC2, idle alarm)
 bootstrap/user-data.sh    First-boot install script (templated from Pulumi config)
 scripts/devbox.sh         start / stop / status / ssh-config / wait / doctor / code
-scripts/ssm-proxy.sh      SSH ProxyCommand over SSM that auto-starts the instance
+scripts/ssm-proxy.sh      SSH ProxyCommand over SSM that auto-starts the instance (macOS/Linux)
+scripts/ssm-proxy.ps1     Same, for Windows OpenSSH / VS Code on Windows
 ```

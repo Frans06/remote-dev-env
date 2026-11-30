@@ -192,6 +192,7 @@ const shellSafe = (value: string, label: string) => {
 
 const userData = fs
     .readFileSync(path.join(__dirname, "bootstrap", "user-data.sh"), "utf8")
+    .replace(/\r\n/g, "\n") // a Windows checkout may add CRLF, which breaks bash on the server
     .replace(/__DEV_USER__/g, devUser)
     .replace(/__DEV_HOSTNAME__/g, sshHostAlias)
     .replace(/__NODE_VERSION__/g, shellSafe(nodeVersion, "nodeVersion"))
